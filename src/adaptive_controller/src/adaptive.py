@@ -3,10 +3,15 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Int32, Float64
 
+import sys
+import pyCandle
+import numpy as np
+from scipy import linalg
+from scipy.integrate import odeint
 
 class AdaptiveController(Node):
 
-    def __init__(self):
+    def __init__(self, initial_position=0.0, initial_velocity=0.0):
         super().__init__('adaptive_controller')
         
         # Subscriber to the reference position
@@ -18,14 +23,237 @@ class AdaptiveController(Node):
 
         # Timer
         timer_period = 0.01  # seconds
+        self.dt = timer_period
         self.timer = self.create_timer(timer_period, self.timer_callback)
 
+
+        # Outer parameter used
+        
+        # setpoint
+        self.setpoint = 0.0
+
+        # second-order system properties
+        self.omega_n = 4.0
+        self.zeta = 1.0
+
+        self.Am_matrix = np.array([[0, 1], [-self.omega_n**2, -2*self.zeta*self.omega_n]])
+        self.Bm_matrix = np.array([[0], [self.omega_n**2]])
+        self.Cm_matrix = np.array([1, 0])
+        self.Dm_matrix = np.array([0])
+        self.sim = np.zeros(2)
+
+        # mechanical properties
+        self.gravity = 9.81
+        self.L = 0.115 # 11.5 cm
+
+        # basic parameter properties
+        self.x = np.zeros((2, 1))
+        self.error_matrix = np.zeros((2, 1))
+        self.position = initial_position
+        self.past_position = initial_position
+        self.velocity = initial_velocity
+        self.last_position = initial_position
+        self.velocity_list = []
+    
+        # Adaptation gains
+        self.gain_kx = 0.75      
+        self.gain_kr = 1.0       
+        self.gain_T_static = 1
+        self.gain_w1 = 4.0       
+        self.gain_w2 = 0.008 
+
+        # Sigma parameters
+        self.sigma_x = 0.75       
+        self.sigma_r = 2.0      
+        self.sigma_T_static = 0.2 
+        self.sigma_w1 = 0.5     
+        self.sigma_w2 = 0.5
+
+        # For storing adaptive parameters
+        self.Kx = np.zeros((1, 2))
+        self.Kr = 0.0
+        self.T_static = 0.00            
+        self.W1 = 0.0               
+        self.W2 = 0.0 
+
+        # Deadbands
+        self.position_deadband = 0.01   
+        self.velocity_deadband = 0.25
+
+
+        # initialize motor
+        self.candle = self.initialize_motor()
+
+
+
+
+    # Initialize cubemars motor
+    def initialize_motor(self):
+        candle = pyCandle.Candle(pyCandle.CAN_BAUD_1M, True)
+        ids = candle.ping()
+        if len(ids) == 0:  # If no drives found -> quit
+            sys.exit("EXIT FAILURE")
+
+        for id in ids:
+            candle.addMd80(id)
+
+        # Reset encoder at current position
+        candle.controlMd80SetEncoderZero(ids[0])
+
+        candle.controlMd80Mode(ids[0], pyCandle.IMPEDANCE)
+        candle.controlMd80Enable(ids[0], True)
+
+        candle.md80s[0].setImpedanceControllerParams(0, 0)
+
+        # let's begin the control
+        candle.begin()
+
+        return candle
+
+    # State derivative
+    def state_derivative(self, sim, t, u):
+        return (self.Am_matrix @ sim.reshape(-1,1) + self.Bm_matrix * u).flatten()
+
+    # Update the state of the system
+    def update_state(self, setpoint):
+        # Use scipy's odeint for stable integration
+        t_span = [0, self.dt]
+        sol = odeint(self.state_derivative, self.sim, t_span, args=(setpoint,))
+        self.sim = sol[-1]  # Update state with final valuess
+        return self.sim[0], self.sim[1]
+
+
+    # Adaptive radial function
+    def radial_basis_T_static(self):
+        return self.L*np.sign(self.velocity)
+
+    def radial_basis_function_weight1(self):
+        return self.gravity * self.L
+    
+    def radial_basis_function_weight2(self):
+        return -self.velocity
+
+
+
+
+    # Lyapunov function
+    def finding_lyapunov_equation(self):
+        """Solve the Lyapunov equation AT*P + PA = -Q"""
+        Q = np.array([[1.0, 0],    # Increased Q matrix weights
+                      [0, 0.1]])    # for faster adaptation
+        P = linalg.solve_continuous_lyapunov(self.Am_matrix.T, -Q)
+        return P
+
+
+
+
+    # Update law
+    def update_laws(self, error, X, r):
+        """Update adaptive parameters"""
+        # Reshape vectors for consistent matrix operations
+        error = error.reshape(2, 1)
+        X = X.reshape(2, 1)
+        
+        # Get Lyapunov matrix
+        P = self.finding_lyapunov_equation()
+
+        # Calculate RBF
+        radial_T_static = self.radial_basis_T_static()
+        radial_weight1 = self.radial_basis_function_weight1()
+        radial_weight2 = self.radial_basis_function_weight2()
+        
+        
+        # Compute adaptive laws with proper matrix operations
+        delta_Kx = -self.gain_kx * (self.Bm_matrix.T @ P @ error @ np.sign(X.T)) + self.gain_kx * self.sigma_x * np.linalg.norm(error) * self.Kx
+        delta_Kr = -self.gain_kr * float(self.Bm_matrix.T @ P @ error) * np.sign(r) + self.gain_kr * self.sigma_r * np.linalg.norm(error) * self.Kr
+        delta_T_static = -self.gain_T_static * float(self.Bm_matrix.T @ P @ error) * radial_T_static + self.gain_T_static * self.sigma_T_static * np.linalg.norm(error) * self.T_static
+        delta_W1 = -self.gain_w1 * float(self.Bm_matrix.T @ P @ error) * radial_weight1 + self.gain_w1 * self.sigma_w1 * np.linalg.norm(error) * self.W1
+        delta_W2 = -self.gain_w2 * float(self.Bm_matrix.T @ P @ error) * radial_weight2 + self.gain_w2 * self.sigma_w2 * np.linalg.norm(error) * self.W2
+
+        # Update parameters with integration
+        self.Kx -= delta_Kx * self.dt
+        self.Kr -= delta_Kr * self.dt
+        self.T_static -= delta_T_static * self.dt
+        self.W1 -= delta_W1 * self.dt
+        self.W2 -= delta_W2 * self.dt
+        
+        return self.Kx, self.Kr, self.T_static, self.W1, self.W2
+    
+
+    # torque calculation
+    def input_torque(self, Kx, Kr, T_static, W1, W2):
+        """Calculate control input with saturation"""
+        radial_T_static = self.radial_basis_T_static()
+        radial_weight1 = self.radial_basis_function_weight1()
+        radial_weight2 = self.radial_basis_function_weight2()
+        x = self.x.reshape(2, 1)
+        
+        # Calculate torque with proper matrix operations
+        torque = float((Kx @ x) + (Kr * self.setpoint) + (T_static * radial_T_static) + (W1 * radial_weight1) + (W2 * radial_weight2))
+        
+        # Apply saturation to protect the motor
+        max_torque = 4.0
+        return np.clip(torque, -max_torque, max_torque)
+
+
+    
+    # Velocity calculation
+    def velocity_data(self):   
+        raw_velocity = (self.position - self.last_position) / (self.dt)
+        self.velocity_list.append(raw_velocity)
+        if len(self.velocity_list) > 100:
+            self.velocity_list.pop(0)
+
+        # Gussian filtering for velocity
+        # smoothened_velocity = gaussian_filter1d(self.velocity_list, sigma=self.sigma)[-1]
+        self.velocity = raw_velocity
+        self.last_position = self.position
+        return self.velocity
+
+    # Called back for the reference position
     def command_callback(self, msg):
-        self.reference_position = msg.data
+        self.setpoint = msg.data
         self.get_logger().info('Received: "%s"' % msg.data)
 
     def timer_callback(self):
-        msg = Int32()
-        msg.data = 1
-        self.publisher_.publish(msg)
-        self.get_logger().info('Publishing: "%s"' % msg.data)
+        ref_pos, ref_vel = self.update_state(self.setpoint)
+        ref_pos = round(ref_pos, 4)
+        ref_vel = round(ref_vel, 4)
+        self.position = round(self.candle.md80s[0].getPosition(), 4)
+        self.velocity = self.velocity_data()
+
+        # Calculate errors with deadband
+        pos_error = ref_pos - self.position
+        vel_error = ref_vel - self.velocity
+
+        position_error = pos_error * (abs(pos_error) > self.position_deadband)
+        velocity_error = vel_error * (abs(vel_error) > self.velocity_deadband)
+
+        # Update state vectors
+        self.error_matrix = np.array([[position_error], [velocity_error]])
+        self.x = np.array([[self.position], [self.velocity]])
+
+        # Update laws
+        Kx, Kr, T_static, W1, W2 = self.update_laws(self.error_matrix, self.x, self.setpoint)
+
+        # Calculate input torque
+        input_torque = self.input_torque(Kx, Kr, T_static, W1, W2)
+
+        self.candle.md80s[0].setTargetTorque(input_torque)
+
+
+def main():
+    rclpy.init()
+    node = AdaptiveController()
+    
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
