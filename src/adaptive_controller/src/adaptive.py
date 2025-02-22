@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Int32, Float64
+from std_msgs.msg import Int32, Float32
 
 import sys
 import pyCandle
@@ -15,7 +15,7 @@ class AdaptiveController(Node):
         super().__init__('adaptive_controller')
         
         # Subscriber to the reference position
-        self.command_subscriber = self.create_subscription(Float64, 'reference_position', self.command_callback, 10)
+        self.command_subscriber = self.create_subscription(Float32, 'raw_force_sensor', self.command_callback, 10)
         self.reference_position = 0.0
 
         # Publisher
@@ -192,7 +192,7 @@ class AdaptiveController(Node):
         torque = float((Kx @ x) + (Kr * self.setpoint) + (T_static * radial_T_static) + (W1 * radial_weight1) + (W2 * radial_weight2))
         
         # Apply saturation to protect the motor
-        max_torque = 4.0
+        max_torque = 3.0
         return np.clip(torque, -max_torque, max_torque)
 
 
@@ -212,8 +212,9 @@ class AdaptiveController(Node):
 
     # Called back for the reference position
     def command_callback(self, msg):
-        self.setpoint = msg.data
-        self.get_logger().info('Received: "%s"' % msg.data)
+        avg_seconds = 0.2
+        self.setpoint += msg.data * avg_seconds
+        self.get_logger().info('Received: "%s"' % self.setpoint)
 
     def timer_callback(self):
         ref_pos, ref_vel = self.update_state(self.setpoint)
@@ -238,7 +239,11 @@ class AdaptiveController(Node):
 
         # Calculate input torque
         input_torque = self.input_torque(Kx, Kr, T_static, W1, W2)
-
+        self.get_logger().info('Torque: "%s"' % input_torque)
+        self.get_logger().info('Kr: "%s"' % Kr)
+        self.get_logger().info('T_static: "%s"' % T_static)
+        self.get_logger().info('W1: "%s"' % W1)
+        self.get_logger().info('W2: "%s"' % W2)
         self.candle.md80s[0].setTargetTorque(input_torque)
 
 

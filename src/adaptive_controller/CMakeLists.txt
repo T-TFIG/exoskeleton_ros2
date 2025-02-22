@@ -15,7 +15,8 @@ find_package(rclpy REQUIRED)
 
 install(
   PROGRAMS
-  src/adaptive.py  # Ensure this script is in the correct location
+  src/adaptive.py  
+  src/velocity_plot.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
