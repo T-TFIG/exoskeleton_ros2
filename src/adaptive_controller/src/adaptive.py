@@ -19,7 +19,8 @@ class AdaptiveController(Node):
         self.reference_position = 0.0
 
         # Publisher
-        self.publisher_ = self.create_publisher(Int32, 'adaptive_output', 10)
+        self.publisher_velocity = self.create_publisher(Float32, 'velocity_output', 10)
+        self.publisher_reference_velocity = self.create_publisher(Float32, 'reference_velocity', 10)
 
         # Timer
         timer_period = 0.01  # seconds
@@ -213,7 +214,8 @@ class AdaptiveController(Node):
     # Called back for the reference position
     def command_callback(self, msg):
         avg_seconds = 0.2
-        self.setpoint += msg.data * avg_seconds
+        # self.setpoint += msg.data * avg_seconds
+        self.setpoint = msg.data
         self.get_logger().info('Received: "%s"' % self.setpoint)
 
     def timer_callback(self):
@@ -245,6 +247,17 @@ class AdaptiveController(Node):
         self.get_logger().info('W1: "%s"' % W1)
         self.get_logger().info('W2: "%s"' % W2)
         self.candle.md80s[0].setTargetTorque(input_torque)
+
+        # Publish velocity
+        vel_msg = Float32()
+        vel_msg.data = float(self.velocity)
+        self.publisher_velocity.publish(vel_msg)
+
+        # Publish reference velocity
+        ref_vel_msg = Float32()
+        ref_vel_msg.data = float(ref_vel)
+        self.publisher_reference_velocity.publish(ref_vel_msg)
+
 
 
 def main():
