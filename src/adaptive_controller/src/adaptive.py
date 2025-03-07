@@ -4,6 +4,7 @@ from rclpy.node import Node
 from std_msgs.msg import Int32, Float32
 
 import sys
+import time
 import pyCandle
 import numpy as np
 from scipy import linalg
@@ -58,14 +59,14 @@ class AdaptiveController(Node):
     
         # Adaptation gains
         self.gain_kx = 0.75      
-        self.gain_kr = 1.0       
-        self.gain_T_static = 1
+        self.gain_kr = 2.0       
+        self.gain_T_static = 0
         self.gain_w1 = 4.0       
-        self.gain_w2 = 0.008 
+        self.gain_w2 = 0.00 
 
         # Sigma parameters
-        self.sigma_x = 0.75       
-        self.sigma_r = 2.0      
+        self.sigma_x = 2.0      
+        self.sigma_r = 1.0      
         self.sigma_T_static = 0.2 
         self.sigma_w1 = 0.5     
         self.sigma_w2 = 0.5
@@ -79,8 +80,7 @@ class AdaptiveController(Node):
 
         # Deadbands
         self.position_deadband = 0.01   
-        self.velocity_deadband = 0.25
-
+        self.velocity_deadband = 0.05
 
         # initialize motor
         self.candle = self.initialize_motor()
@@ -88,28 +88,43 @@ class AdaptiveController(Node):
 
 
 
+
     # Initialize cubemars motor
     def initialize_motor(self):
-        candle = pyCandle.Candle(pyCandle.CAN_BAUD_1M, True)
-        ids = candle.ping()
-        if len(ids) == 0:  # If no drives found -> quit
-            sys.exit("EXIT FAILURE")
+        try:
+            candle = pyCandle.Candle(pyCandle.CAN_BAUD_1M, True)
+            ids = candle.ping()
+            if len(ids) == 0:  # If no drives found -> quit
+                sys.exit("EXIT FAILURE: No drives found")
 
-        for id in ids:
-            candle.addMd80(id)
+            for id in ids:
+                candle.addMd80(id)
 
-        # Reset encoder at current position
-        candle.controlMd80SetEncoderZero(ids[0])
+            # Reset encoder at current position with timeout
+            start_time = time.time()
+            timeout = 5.0  # 5 seconds timeout
+            
+            while abs(candle.md80s[0].getPosition()) > 0.05:
+                print(candle.md80s[0].getPosition())
+                candle.controlMd80SetEncoderZero(ids[0])
+                if time.time() - start_time > timeout:
+                    sys.exit("EXIT FAILURE: Timeout while zeroing encoder")
 
-        candle.controlMd80Mode(ids[0], pyCandle.IMPEDANCE)
-        candle.controlMd80Enable(ids[0], True)
+            # Set mode and enable motor
+            candle.controlMd80Mode(ids[0], pyCandle.IMPEDANCE)
+            candle.controlMd80Enable(ids[0], True)
 
-        candle.md80s[0].setImpedanceControllerParams(0, 0)
+            # Set impedance parameters
+            candle.md80s[0].setImpedanceControllerParams(0, 0)
 
-        # let's begin the control
-        candle.begin()
+            # Begin control
+            candle.begin()
 
-        return candle
+            return candle
+
+        except Exception as e:
+            sys.exit(f"EXIT FAILURE: Motor initialization error - {str(e)}")
+
 
     # State derivative
     def state_derivative(self, sim, t, u):
@@ -141,7 +156,7 @@ class AdaptiveController(Node):
     def finding_lyapunov_equation(self):
         """Solve the Lyapunov equation AT*P + PA = -Q"""
         Q = np.array([[1.0, 0],    # Increased Q matrix weights
-                      [0, 0.1]])    # for faster adaptation
+                      [0, 1.0]])    # for faster adaptation
         P = linalg.solve_continuous_lyapunov(self.Am_matrix.T, -Q)
         return P
 
@@ -213,9 +228,11 @@ class AdaptiveController(Node):
 
     # Called back for the reference position
     def command_callback(self, msg):
+        bounded = 0.002
         avg_seconds = 0.2
-        # self.setpoint += msg.data * avg_seconds
-        self.setpoint = msg.data
+        if abs(msg.data) > bounded:
+            self.setpoint += msg.data * avg_seconds
+        # self.setpoint = msg.data
         self.get_logger().info('Received: "%s"' % self.setpoint)
 
     def timer_callback(self):
@@ -223,7 +240,8 @@ class AdaptiveController(Node):
         ref_pos = round(ref_pos, 4)
         ref_vel = round(ref_vel, 4)
         self.position = round(self.candle.md80s[0].getPosition(), 4)
-        self.velocity = self.velocity_data()
+        self.velocity = round(self.candle.md80s[0].getVelocity(), 4)
+        # self.velocity = self.velocity_data()
 
         # Calculate errors with deadband
         pos_error = ref_pos - self.position
@@ -242,10 +260,16 @@ class AdaptiveController(Node):
         # Calculate input torque
         input_torque = self.input_torque(Kx, Kr, T_static, W1, W2)
         self.get_logger().info('Torque: "%s"' % input_torque)
-        self.get_logger().info('Kr: "%s"' % Kr)
-        self.get_logger().info('T_static: "%s"' % T_static)
-        self.get_logger().info('W1: "%s"' % W1)
-        self.get_logger().info('W2: "%s"' % W2)
+        # self.get_logger().info('Kr: "%s"' % Kr)
+        # self.get_logger().info('T_static: "%s"' % T_static)
+        # self.get_logger().info('W1: "%s"' % W1)
+        # self.get_logger().info('W2: "%s"' % W2)
+        # self.get_logger().info('ref_pos: "%s"' % ref_pos)
+        # self.get_logger().info('ref_vel: "%s"' % ref_vel)
+        # self.get_logger().info('position: "%s"' % self.position)
+        # self.get_logger().info('velocity: "%s"' % self.velocity)
+        # self.get_logger().info('position_error: "%s"' % position_error)
+        # self.get_logger().info('velocity_error: "%s"' % velocity_error)
         self.candle.md80s[0].setTargetTorque(input_torque)
 
         # Publish velocity
