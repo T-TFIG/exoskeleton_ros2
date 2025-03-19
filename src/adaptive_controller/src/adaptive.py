@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Int32, Float32
+from std_msgs.msg import Int32, Float32MultiArray, Float32
 
 import sys
 import time
@@ -9,6 +9,8 @@ import pyCandle
 import numpy as np
 from scipy import linalg
 from scipy.integrate import odeint
+from Filter import OneEuroFilter, LowPassFilter, AlphaBetaFilter  # Import your OneEuroFilter class
+
 
 class AdaptiveController(Node):
 
@@ -16,39 +18,38 @@ class AdaptiveController(Node):
         super().__init__('adaptive_controller')
         
         # Subscriber to the reference position
-        self.command_subscriber = self.create_subscription(Float32, 'raw_force_sensor', self.command_callback, 10)
+        self.command_subscriber = self.create_subscription(
+            Float32MultiArray, 'motion_state', self.command_callback, 10)
         self.reference_position = 0.0
 
-        # Publisher
-        self.publisher_velocity = self.create_publisher(Float32, 'velocity_output', 10)
-        self.publisher_reference_velocity = self.create_publisher(Float32, 'reference_velocity', 10)
+        # Publishers
+        self.publisher_velocity = self.create_publisher(
+            Float32MultiArray, 'velocity_output', 10)
+        self.publisher_reference_velocity = self.create_publisher(
+            Float32, 'velocity', 10)
 
         # Timer
-        timer_period = 0.01  # seconds
+        timer_period = 0.0125  # seconds
         self.dt = timer_period
         self.timer = self.create_timer(timer_period, self.timer_callback)
 
-
-        # Outer parameter used
-        
-        # setpoint
+        # Setpoint and system parameters
         self.setpoint = 0.0
-
-        # second-order system properties
         self.omega_n = 4.0
         self.zeta = 1.0
 
-        self.Am_matrix = np.array([[0, 1], [-self.omega_n**2, -2*self.zeta*self.omega_n]])
+        self.Am_matrix = np.array([[0, 1],
+                                   [-self.omega_n**2, -2*self.zeta*self.omega_n]])
         self.Bm_matrix = np.array([[0], [self.omega_n**2]])
         self.Cm_matrix = np.array([1, 0])
         self.Dm_matrix = np.array([0])
         self.sim = np.zeros(2)
 
-        # mechanical properties
+        # Mechanical properties
         self.gravity = 9.81
-        self.L = 0.115 # 11.5 cm
+        self.L = 0.115  # 11.5 cm
 
-        # basic parameter properties
+        # State variables
         self.x = np.zeros((2, 1))
         self.error_matrix = np.zeros((2, 1))
         self.position = initial_position
@@ -58,52 +59,58 @@ class AdaptiveController(Node):
         self.velocity_list = []
     
         # Adaptation gains
-        self.gain_kx = 0.75      
-        self.gain_kr = 2.0       
+        self.gain_kx = 1.0      
+        self.gain_kr = 1.5       
         self.gain_T_static = 0
-        self.gain_w1 = 4.0       
-        self.gain_w2 = 0.00 
+        self.gain_w1 = 5.0       
+        self.gain_w2 = 0.0 
 
         # Sigma parameters
-        self.sigma_x = 2.0      
-        self.sigma_r = 1.0      
+        self.sigma_x = 0.5      
+        self.sigma_r = 0.5      
         self.sigma_T_static = 0.2 
         self.sigma_w1 = 0.5     
         self.sigma_w2 = 0.5
 
-        # For storing adaptive parameters
+        # Adaptive parameter storage
         self.Kx = np.zeros((1, 2))
         self.Kr = 0.0
         self.T_static = 0.00            
-        self.W1 = 0.0               
+        self.W1 = 0.3               
         self.W2 = 0.0 
 
         # Deadbands
         self.position_deadband = 0.01   
-        self.velocity_deadband = 0.05
+        self.velocity_deadband = 0.03
 
-        # initialize motor
+        # Initialize motor
         self.candle = self.initialize_motor()
 
+        self.ref_pos = 0.0
+        self.ref_vel = 0.0
 
+        # Initialize the velocity filter.
+        # Use the current time and the initial velocity.
+        current_time = time.time()
+        self.one_euro_filter = OneEuroFilter(
+            current_time, self.velocity, dx0=0.0, 
+            min_cutoff=15.0, beta=4.0, d_cutoff=0.1)
+        self.low_pass_filter = LowPassFilter(alpha=0.1, initial_value=self.velocity)
+        self.AlphaBetaFilter = AlphaBetaFilter(alpha=0.3, beta=0.05, initial_value=self.velocity)
 
-
-
-    # Initialize cubemars motor
     def initialize_motor(self):
         try:
             candle = pyCandle.Candle(pyCandle.CAN_BAUD_1M, True)
             ids = candle.ping()
-            if len(ids) == 0:  # If no drives found -> quit
+            if len(ids) == 0:  # If no drives found, exit.
                 sys.exit("EXIT FAILURE: No drives found")
 
             for id in ids:
                 candle.addMd80(id)
 
-            # Reset encoder at current position with timeout
+            # Reset encoder to zero.
             start_time = time.time()
             timeout = 5.0  # 5 seconds timeout
-            
             while abs(candle.md80s[0].getPosition()) > 0.05:
                 print(candle.md80s[0].getPosition())
                 candle.controlMd80SetEncoderZero(ids[0])
@@ -113,11 +120,7 @@ class AdaptiveController(Node):
             # Set mode and enable motor
             candle.controlMd80Mode(ids[0], pyCandle.IMPEDANCE)
             candle.controlMd80Enable(ids[0], True)
-
-            # Set impedance parameters
             candle.md80s[0].setImpedanceControllerParams(0, 0)
-
-            # Begin control
             candle.begin()
 
             return candle
@@ -125,23 +128,17 @@ class AdaptiveController(Node):
         except Exception as e:
             sys.exit(f"EXIT FAILURE: Motor initialization error - {str(e)}")
 
-
-    # State derivative
     def state_derivative(self, sim, t, u):
-        return (self.Am_matrix @ sim.reshape(-1,1) + self.Bm_matrix * u).flatten()
+        return (self.Am_matrix @ sim.reshape(-1, 1) + self.Bm_matrix * u).flatten()
 
-    # Update the state of the system
     def update_state(self, setpoint):
-        # Use scipy's odeint for stable integration
         t_span = [0, self.dt]
         sol = odeint(self.state_derivative, self.sim, t_span, args=(setpoint,))
-        self.sim = sol[-1]  # Update state with final valuess
+        self.sim = sol[-1]
         return self.sim[0], self.sim[1]
 
-
-    # Adaptive radial function
     def radial_basis_T_static(self):
-        return self.L*np.sign(self.velocity)
+        return self.L * np.sign(self.velocity)
 
     def radial_basis_function_weight1(self):
         return self.gravity * self.L
@@ -149,44 +146,32 @@ class AdaptiveController(Node):
     def radial_basis_function_weight2(self):
         return -self.velocity
 
-
-
-
-    # Lyapunov function
     def finding_lyapunov_equation(self):
-        """Solve the Lyapunov equation AT*P + PA = -Q"""
-        Q = np.array([[1.0, 0],    # Increased Q matrix weights
-                      [0, 1.0]])    # for faster adaptation
+        Q = np.array([[1.0, 0],
+                      [0, 1.0]])
         P = linalg.solve_continuous_lyapunov(self.Am_matrix.T, -Q)
         return P
 
-
-
-
-    # Update law
     def update_laws(self, error, X, r):
-        """Update adaptive parameters"""
-        # Reshape vectors for consistent matrix operations
         error = error.reshape(2, 1)
         X = X.reshape(2, 1)
-        
-        # Get Lyapunov matrix
         P = self.finding_lyapunov_equation()
 
-        # Calculate RBF
         radial_T_static = self.radial_basis_T_static()
         radial_weight1 = self.radial_basis_function_weight1()
         radial_weight2 = self.radial_basis_function_weight2()
         
-        
-        # Compute adaptive laws with proper matrix operations
-        delta_Kx = -self.gain_kx * (self.Bm_matrix.T @ P @ error @ np.sign(X.T)) + self.gain_kx * self.sigma_x * np.linalg.norm(error) * self.Kx
-        delta_Kr = -self.gain_kr * float(self.Bm_matrix.T @ P @ error) * np.sign(r) + self.gain_kr * self.sigma_r * np.linalg.norm(error) * self.Kr
-        delta_T_static = -self.gain_T_static * float(self.Bm_matrix.T @ P @ error) * radial_T_static + self.gain_T_static * self.sigma_T_static * np.linalg.norm(error) * self.T_static
-        delta_W1 = -self.gain_w1 * float(self.Bm_matrix.T @ P @ error) * radial_weight1 + self.gain_w1 * self.sigma_w1 * np.linalg.norm(error) * self.W1
-        delta_W2 = -self.gain_w2 * float(self.Bm_matrix.T @ P @ error) * radial_weight2 + self.gain_w2 * self.sigma_w2 * np.linalg.norm(error) * self.W2
+        delta_Kx = (-self.gain_kx * (self.Bm_matrix.T @ P @ error @ np.sign(X.T)) +
+                    self.gain_kx * self.sigma_x * np.linalg.norm(error) * self.Kx)
+        delta_Kr = (-self.gain_kr * float(self.Bm_matrix.T @ P @ error) * np.sign(r) +
+                    self.gain_kr * self.sigma_r * np.linalg.norm(error) * self.Kr)
+        delta_T_static = (-self.gain_T_static * float(self.Bm_matrix.T @ P @ error) * radial_T_static +
+                          self.gain_T_static * self.sigma_T_static * np.linalg.norm(error) * self.T_static)
+        delta_W1 = (-self.gain_w1 * float(self.Bm_matrix.T @ P @ error) * radial_weight1 +
+                    self.gain_w1 * self.sigma_w1 * np.linalg.norm(error) * self.W1)
+        delta_W2 = (-self.gain_w2 * float(self.Bm_matrix.T @ P @ error) * radial_weight2 +
+                    self.gain_w2 * self.sigma_w2 * np.linalg.norm(error) * self.W2)
 
-        # Update parameters with integration
         self.Kx -= delta_Kx * self.dt
         self.Kr -= delta_Kr * self.dt
         self.T_static -= delta_T_static * self.dt
@@ -195,104 +180,77 @@ class AdaptiveController(Node):
         
         return self.Kx, self.Kr, self.T_static, self.W1, self.W2
     
-
-    # torque calculation
     def input_torque(self, Kx, Kr, T_static, W1, W2):
-        """Calculate control input with saturation"""
         radial_T_static = self.radial_basis_T_static()
         radial_weight1 = self.radial_basis_function_weight1()
         radial_weight2 = self.radial_basis_function_weight2()
         x = self.x.reshape(2, 1)
-        
-        # Calculate torque with proper matrix operations
-        torque = float((Kx @ x) + (Kr * self.setpoint) + (T_static * radial_T_static) + (W1 * radial_weight1) + (W2 * radial_weight2))
-        
-        # Apply saturation to protect the motor
+        torque = float((Kx @ x) + (Kr * self.setpoint) +
+                       (T_static * radial_T_static) + (W1 * radial_weight1) + (W2 * radial_weight2))
         max_torque = 3.0
         return np.clip(torque, -max_torque, max_torque)
 
-
-    
-    # Velocity calculation
-    def velocity_data(self):   
-        raw_velocity = (self.position - self.last_position) / (self.dt)
+    def velocity_data(self):
+        # Not used directly in this implementation but kept for reference.
+        raw_velocity = (self.position - self.last_position) / self.dt
         self.velocity_list.append(raw_velocity)
         if len(self.velocity_list) > 100:
             self.velocity_list.pop(0)
-
-        # Gussian filtering for velocity
-        # smoothened_velocity = gaussian_filter1d(self.velocity_list, sigma=self.sigma)[-1]
         self.velocity = raw_velocity
         self.last_position = self.position
         return self.velocity
 
-    # Called back for the reference position
     def command_callback(self, msg):
-        bounded = 0.002
-        avg_seconds = 0.2
-        if abs(msg.data) > bounded:
-            self.setpoint += msg.data * avg_seconds
-        # self.setpoint = msg.data
-        self.get_logger().info('Received: "%s"' % self.setpoint)
+        q = -msg.data[0]
+        qd = -msg.data[1]
+        self.ref_pos = round(q, 5)
+        self.ref_vel = round(qd, 5)
 
     def timer_callback(self):
-        ref_pos, ref_vel = self.update_state(self.setpoint)
-        ref_pos = round(ref_pos, 4)
-        ref_vel = round(ref_vel, 4)
-        self.position = round(self.candle.md80s[0].getPosition(), 4)
-        self.velocity = round(self.candle.md80s[0].getVelocity(), 4)
-        # self.velocity = self.velocity_data()
+        current_time = time.time()
+        self.position = round(self.candle.md80s[0].getPosition(), 5)
+        raw_velocity = round(self.candle.md80s[0].getVelocity(), 5)
+        # Use OneEuroFilter to smooth the raw velocity.
+        self.velocity = self.one_euro_filter(current_time, raw_velocity)
+        # self.velocity = self.AlphaBetaFilter(raw_velocity)
+        # self.velocity = raw_velocity
 
-        # Calculate errors with deadband
-        pos_error = ref_pos - self.position
-        vel_error = ref_vel - self.velocity
+        # Compute errors (with deadband)
+        pos_error = self.ref_pos - self.position
+        vel_error = self.ref_vel - self.velocity
 
         position_error = pos_error * (abs(pos_error) > self.position_deadband)
         velocity_error = vel_error * (abs(vel_error) > self.velocity_deadband)
 
-        # Update state vectors
         self.error_matrix = np.array([[position_error], [velocity_error]])
         self.x = np.array([[self.position], [self.velocity]])
 
-        # Update laws
-        Kx, Kr, T_static, W1, W2 = self.update_laws(self.error_matrix, self.x, self.setpoint)
-
-        # Calculate input torque
+        # Update adaptive laws and compute the torque command.
+        Kx, Kr, T_static, W1, W2 = self.update_laws(self.error_matrix, self.x, self.ref_pos)
         input_torque = self.input_torque(Kx, Kr, T_static, W1, W2)
         self.get_logger().info('Torque: "%s"' % input_torque)
-        # self.get_logger().info('Kr: "%s"' % Kr)
-        # self.get_logger().info('T_static: "%s"' % T_static)
-        # self.get_logger().info('W1: "%s"' % W1)
-        # self.get_logger().info('W2: "%s"' % W2)
-        # self.get_logger().info('ref_pos: "%s"' % ref_pos)
-        # self.get_logger().info('ref_vel: "%s"' % ref_vel)
-        # self.get_logger().info('position: "%s"' % self.position)
-        # self.get_logger().info('velocity: "%s"' % self.velocity)
-        # self.get_logger().info('position_error: "%s"' % position_error)
-        # self.get_logger().info('velocity_error: "%s"' % velocity_error)
+        self.get_logger().info('Kr: "%s"' % Kr)
         self.candle.md80s[0].setTargetTorque(input_torque)
 
-        # Publish velocity
-        vel_msg = Float32()
-        vel_msg.data = float(self.velocity)
+        # Publish velocity information.
+        vel_msg = Float32MultiArray()
+        vel_msg.data = [float(self.ref_pos), float(self.ref_vel),
+                        float(self.position), float(self.velocity), 
+                        float(W1), float(Kr), float(Kx@self.x)]
         self.publisher_velocity.publish(vel_msg)
 
-        # Publish reference velocity
         ref_vel_msg = Float32()
-        ref_vel_msg.data = float(ref_vel)
+        ref_vel_msg.data = float(self.velocity)
         self.publisher_reference_velocity.publish(ref_vel_msg)
-
 
 
 def main():
     rclpy.init()
     node = AdaptiveController()
-    
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
-
     node.destroy_node()
     rclpy.shutdown()
 
