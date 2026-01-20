@@ -1,100 +1,427 @@
 ## Project Objective
 
-The main goal of this project is to develop a **hybrid upper-limb exoskeleton** that assists human arm movement during prolonged or repetitive tasks. The project is organized into three main objectives:
+The objective of this project is to develop a **hybrid upper-limb exoskeleton** that assists human arm movement during prolonged or repetitive tasks. The work is structured around three primary goals:
 
-1. **Design and Control Development**  
-   Study, design, and implement the mechanical structure and control system of the hybrid upper-limb exoskeleton.
+1. **Design and Control Development**
+   Design and implement the mechanical structure and control architecture of a hybrid upper-limb exoskeleton.
 
-2. **Exoskeleton Development for Human Assistance**  
-   Build a hybrid upper-limb exoskeleton to reduce human fatigue, lower the risk of work-related injuries, and enhance performance during tasks that require the arms to be lifted for extended periods.
+2. **Human Assistance and Fatigue Reduction**
+   Develop an exoskeleton system capable of reducing muscular fatigue, lowering the risk of work-related injuries, and improving performance during tasks that require sustained arm elevation.
 
-3. **Testing and Performance Validation**  
-   Evaluate the exoskeleton's performance by measuring its effectiveness in reducing physical workload and improving usability in real workplace scenarios.
+3. **Testing and Performance Evaluation**
+   Experimentally evaluate the system to assess its effectiveness in reducing physical workload and improving usability in representative task scenarios.
 
 ---
 
 ## System Concept
 
-The hybrid upper-limb exoskeleton comprises two primary components:
+The proposed hybrid upper-limb exoskeleton consists of two complementary subsystems:
 
-- **Active system**: Provides assistance using actuators (motors) to generate supportive torques.  
-- **Passive system**: Provides assistance using mechanical elements, such as springs, to partially support the arm's weight.
+* **Active subsystem**: Provides dynamic assistance through actuators (motors) that generate joint torques during movement.
+* **Passive subsystem**: Provides static or quasi-static support using mechanical elements such as springs to partially compensate for the gravitational load of the arm.
 
-For the passive component, this project analyzed the **static forces on the human arm** to determine appropriate spring coefficients for supporting the upper limb. The active system complements this by providing dynamic torque assistance during movement.
+In this project, particular emphasis is placed on the **passive support subsystem**. A static analysis of the human arm is performed to estimate gravitational joint torques and to determine appropriate spring stiffness values. The active subsystem is then used to supplement the passive support during dynamic motions.
 
 ---
 
 ## Human Arm Modeling and Anthropometric Data
 
-To inform the passive support design, anthropometric data were obtained from:
+To support the design of the passive assistance mechanism, anthropometric data were obtained from:
 
-> **Plagenhoef, S.**  
-> *Anatomical Data for Analyzing Human Motion*  
+> **Plagenhoef, S.**
+> *Anatomical Data for Analyzing Human Motion*
 > University of Massachusetts Amherst
 
-The following tables summarize the human arm's properties relevant to passive support design:
+These data provide information on the **mass distribution** and **center of gravity (CoG)** locations of human arm segments, which are essential for estimating static joint loads.
 
-1. **Segment Weight Distribution**  
-   Shows the **weight of each body segment as a percentage of total body weight**, which is essential for calculating the load on the exoskeleton's passive springs.
+The following references were used:
+
+1. **Segment Weight Distribution**
+   Distribution of body segment weights expressed as a percentage of total body mass. This information is used to estimate the gravitational forces acting on each arm segment.
 
    <img width="424" height="348" alt="Segment weight distribution" src="https://github.com/user-attachments/assets/527bc07a-33a8-46ec-8c6a-001096a6a219" />
 
-2. **Center of Gravity Locations**  
-   Provides the **center of mass for each segment**, which is critical for computing gravitational moments and determining spring placement and stiffness.
+2. **Center of Gravity Locations**
+   Location of each segment’s center of mass expressed as a percentage of the segment length measured from the proximal joint.
 
    <img width="634" height="427" alt="Center of gravity of body segments" src="https://github.com/user-attachments/assets/9797b4d8-bc41-4d79-9ab9-80a7bd1895ca" />
 
-3. **Individual Body Part Weights**  
-   Shows the **weight of each segment in absolute terms**, giving direct reference for the passive load each spring must support.
+3. **Individual Body Segment Masses**
+   Absolute masses of individual body segments, which are used directly in joint torque calculations.
 
-   <img width="694" height="361" alt="Body segment weights" src="https://github.com/user-attachments/assets/4182c6f0-ce9c-4b6b-a7d6-0eea273e8404" />
+The **upper arm, forearm, and hand** were selected as the primary segments of interest, as these correspond directly to the links supported by the exoskeleton.
 
-The highlighted segments—**upper arm, forearm, and hand**—were the primary focus for passive support, as these correspond to the links supported by the exoskeleton's springs. This analysis allowed the selection of **appropriate spring coefficients** to reduce arm fatigue while complementing the active assistance system.
+---
 
-## Summary of Arm Segment Data for Passive Support
+## Summary of Arm Segment Parameters for Passive Support
 
-Based on the anthropometric data and the mechanical structure of the arm, the key parameters for designing the passive support system are summarized below:
+Based on the anthropometric data and the mechanical structure of the arm, the parameters used in the passive support analysis are summarized in Table below.
 
-| Segment      | Mass (kg) | Center of Gravity (% of segment length from pivot) |
-|-------------|-----------|--------------------------------------------------|
-| Upper Arm   | 3.25      | 43.6%                                            |
-| Forearm     | 1.87      | 43%                                              |
-| Hand        | 0.65      | 46.8%                                            |
+| Segment   | Mass (kg) | Center of Gravity (% of segment length from proximal joint) |
+| --------- | --------- | ----------------------------------------------------------- |
+| Upper Arm | 3.25      | 43.6%                                                       |
+| Forearm   | 1.87      | 43.0%                                                       |
+| Hand      | 0.65      | 46.8%                                                       |
 
-These values provide the **mass distribution and center of gravity locations** of the human arm segments, which are essential for calculating the gravitational torque on each joint. This information is used to **select the appropriate spring coefficients** for the passive support system, ensuring effective assistance while reducing fatigue.
+These parameters define the **mass distribution and center-of-mass locations** of the arm segments. They are used to compute **gravitational torques at each joint**, which in turn serve as the basis for selecting appropriate **spring stiffness values** for the passive support mechanism.
 
-## DH Parameter Frame Placement and Forward Kinematics
+---
 
-To perform the static analysis of the human arm for the exoskeleton design, the **forward kinematics** of the arm must be determined. This requires defining **Denavit-Hartenberg (DH) frames** for each joint.
+## DH Frame Placement and Forward Kinematics
 
-The figure below shows the **DH frame placement** for the exoskeleton's upper-limb mechanism:
+To perform static force and joint torque analysis, the **forward kinematics** of the human arm were derived using the **Denavit–Hartenberg (DH) convention**.
+
+The figure below illustrates the **DH frame placement** used for the upper-limb model:
 
 <img width="316" height="736" alt="DH frame placement" src="https://github.com/user-attachments/assets/78f87220-7732-4f26-a8a1-7e3e36f00ae1" />
 
-**Purpose of DH Frame Placement:**
+### Purpose of DH Frame Placement
 
-- Establish a consistent reference for each joint and link of the exoskeleton.
-- Facilitate the calculation of the **forward kinematics**, i.e., the position and orientation of each arm segment.
-- Provide the basis for computing **joint torques and gravitational loads** during static arm positions.
+The DH frame assignment serves to:
 
-By defining the DH parameters and calculating forward kinematics, the **position of the center of gravity of each arm segment** relative to the joints can be determined. This information is critical for the **static force analysis** used to select spring coefficients for passive support and to plan torque requirements for active assistance.
+* Define a consistent coordinate system for each joint and link
+* Enable computation of link positions and orientations via forward kinematics
+* Express the **center of gravity of each arm segment** in joint coordinates
+* Provide a systematic basis for **static joint torque calculations**
 
-## DH Parameters for Hand Modeling and Static Joint Effort Analysis
+---
 
-To evaluate the **maximum joint effort under static conditions**, the forward kinematics of the arm–hand system were derived using **Denavit–Hartenberg (DH) parameters**. This kinematic model allows the position of the hand and the centers of gravity of each segment to be expressed relative to the joint frames.
+## DH Parameters for Static Joint Effort Analysis
 
-The following table summarizes the **DH parameters for the forearm model**, based on the frame placement shown in the previous section:
+Separate DH models were defined for the **upper arm** and **forearm** in order to compute the spatial location of each segment’s center of mass relative to the base frame.
 
-| Frame | Rx (α) | Tx (a) | Rz (θ)              | Tz (d) |
-|------:|-------:|-------:|---------------------|-------:|
-| 1     | −π/2   | 0      | θ₀ − π/2            | 0      |
-| 2     | −π/2   | 0      | θ₁                  | 0      |
-| 3     | 0      | −L₁    | θ₂ − π/2            | 0      |
-| forearm   | π/2    | 0      | 0                   | −L₂    |
+### Upper Arm DH Model
 
+The frame placement for the upper arm segment is shown below:
 
+<img width="342" height="736" alt="Upper arm frame placement" src="https://github.com/user-attachments/assets/261328ca-fe45-469d-806f-ba716f4dc1ce" />
 
-This DH-based kinematic formulation provides the foundation for the **static force and torque analysis**, which is later used to determine the required **passive spring support** and to estimate joint loading under worst-case arm postures.
+The corresponding DH parameters for the upper arm center-of-mass frame are given in Table below.
 
+|     Frame | Rx (α) | Tx (a) | Rz (θ)   | Tz (d) |
+| --------: | -----: | -----: | -------- | -----: |
+|         1 |   −π/2 |      0 | θ₀ − π/2 |      0 |
+|         2 |   −π/2 |      0 | θ₁       |      0 |
+| Upper Arm |      0 |  −Lcm₁ | θ₂ − π/2 |      0 |
 
+Here, **Lcm₁** denotes the distance from the shoulder joint to the center of mass of the upper arm.
+
+---
+
+### Forearm DH Model
+
+The frame placement for the forearm segment is illustrated below:
+
+<img width="316" height="736" alt="{1}" src="https://github.com/user-attachments/assets/a743d6fd-e94d-4037-8210-c0eb508b2300" />
+
+The DH parameters for the forearm center-of-mass frame are defined as follows:
+
+|   Frame | Rx (α) | Tx (a) | Rz (θ)   | Tz (d) |
+| ------: | -----: | -----: | -------- | -----: |
+|       1 |   −π/2 |      0 | θ₀ − π/2 |      0 |
+|       2 |   −π/2 |      0 | θ₁       |      0 |
+|       3 |      0 |    −L₁ | θ₂ − π/2 |      0 |
+| Forearm |    π/2 |      0 | 0        |  −Lcm₂ |
+
+Here, **Lcm₂** denotes the distance from the elbow joint to the center of mass of the forearm.
+
+---
+
+## Forward Kinematics Formulation
+
+Using the DH parameters, the homogeneous transformation matrix from frame ({i-1}) to frame (i) is expressed as:
+
+$$
+T_{i-1}^{i} =
+\begin{bmatrix}
+\cos\theta & -\sin\theta & 0 & a \\
+\sin\theta \cos\alpha & \cos\theta \cos\alpha & -\sin\alpha & -d \sin\alpha \\
+\sin\theta \sin\alpha & \cos\theta \sin\alpha & \cos\alpha & d \cos\alpha \\
+0 & 0 & 0 & 1
+\end{bmatrix}
+$$
+
+where:
+
+* $(\theta)$ is the rotation about the z-axis
+* (d) is the translation along the z-axis
+* (a) is the translation along the x-axis
+* $(\alpha)$ is the rotation about the x-axis
+
+This formulation is used to compute the forward kinematics of each arm segment relative to the base frame.
+
+---
+
+## Transformation to Segment Center-of-Mass Frames
+
+### Upper Arm Transformation
+
+The transformation from the base frame to the **upper arm center-of-mass frame** is given by:
+
+$T_{0}^{Upper Arm} = T_{0}^{1} · T_{1}^{2} · T_{2}^{Upper Arm}$
+
+This transformation provides the position and orientation of the upper arm’s center of mass relative to the base frame and is used to compute the gravitational torque acting at the shoulder joint.
+
+---
+
+### Forearm Transformation
+
+Similarly, the transformation from the base frame to the **forearm center-of-mass frame** is expressed as:
+
+$T_{0}^{Forearm} = T_{0}^{1} · T_{1}^{2} · T_{2}^{3} · T_{3}^{Forearm}$
+
+This transformation allows the forearm center of mass to be expressed in the base frame, enabling calculation of static gravitational loads at both the elbow and shoulder joints.
+
+---
+
+## Static Analysis Foundation
+
+By computing the forward kinematics using the defined DH parameters, the **spatial positions of each arm segment’s center of mass** are obtained with respect to the base frame. These positions form the foundation for the **static force and joint torque analysis**, which is used to:
+
+- Determine appropriate **passive spring stiffness values**
+- Identify **worst-case joint loading conditions**
+- Estimate **baseline joint torque requirements** prior to active assistance
+
+This DH-based kinematic formulation provides a **systematic and physically consistent framework** for evaluating static joint torques in the hybrid upper-limb exoskeleton design.
+
+---
+
+## Joint Effort Calculation Using the Principle of Virtual Work
+
+Once the transformation matrices are known, the **joint effort (torque) at each joint** can be derived using the **principle of virtual work**.
+
+Under static equilibrium, the total virtual work is zero:
+
+$$
+\delta W = 0
+$$
+
+This implies that the virtual work expressed in **task space** is equal to that expressed in **joint (configuration) space**:
+
+$$
+\delta W_{\text{task}} = \delta W_{\text{joint}}
+$$
+
+---
+
+### Relationship Between Task Space and Joint Space
+
+The differential displacement of the end-effector in task space is related to joint displacements by the Jacobian:
+
+$$
+\delta x = J \\delta \theta
+$$
+
+The virtual work in task space is given by:
+
+$$
+\delta W_{\text{task}} = F^{T} \\delta x
+$$
+
+and the virtual work in joint space is:
+
+$$
+\delta W_{\text{joint}} = \tau^{T} \\delta \theta
+$$
+
+Substituting the Jacobian relationship into the task-space expression:
+
+$$
+F^{T} J \\delta \theta = \tau^{T} \\delta \theta
+$$
+
+Since this equality must hold for any arbitrary virtual joint displacement $\delta \theta$, the joint torque vector is obtained as:
+
+$$
+\tau = J^{T} F
+$$
+
+---
+
+## Interpretation for Static Analysis
+
+This formulation allows **external forces acting on the arm segments**, primarily gravitational forces applied at their centers of mass, to be mapped into **joint torques** through the transpose of the Jacobian.
+
+Using this approach:
+
+- Gravitational forces are computed from segment masses and center-of-mass locations
+- These forces are expressed in task space
+- Joint torques are obtained using $\tau = J^{T} F$
+
+The resulting joint torque values define the **static joint effort** required at each joint. These values are used to determine the **passive spring support requirements** and to establish the **baseline torque demand** prior to introducing active motor assistance.
+
+## Jacobian-Based Static Joint Torque Computation
+
+To compute the static joint torques caused by gravitational loading, the **geometric Jacobian** is formulated for both the **upper arm** and **forearm**. The Jacobian maps joint velocities to end-effector linear and angular velocities in task space.
+
+For a serial manipulator, the task-space velocity vector is defined as:
+
+$$
+\dot{x} =
+\begin{bmatrix}
+\dot{x} & \dot{y} & \dot{z} & \dot{\phi} & \dot{\theta} & \dot{\psi}
+\end{bmatrix}^T
+$$
+
+where $(x, y, z)$ represent the Cartesian position and $(\phi, \theta, \psi)$ represent roll, pitch, and yaw, respectively.
+
+The relationship between task-space velocity and joint velocity is given by:
+
+$$
+\dot{x} = J(q)\\dot{\theta}
+$$
+
+where $J(q)$ is the Jacobian matrix.
+
+---
+
+## Jacobian Structure (XYZ + RPY)
+
+The Jacobian is expressed as:
+
+$$
+J =
+\begin{bmatrix}
+J_v \\
+J_\omega
+\end{bmatrix}
+$$
+
+where:
+
+- $J_v$ maps joint velocities to **linear velocity**
+- $J_\omega$ maps joint velocities to **angular velocity**
+
+For a revolute joint $i$:
+
+$$
+J_{v_i} = z_{i-1} \times (p_{\text{cm}} - p_{i-1})
+$$
+
+$$
+J_{\omega_i} = z_{i-1}
+$$
+
+where:
+- $z_{i-1}$ is the joint axis expressed in the base frame
+- $p_{\text{cm}}$ is the position of the segment’s center of mass
+- $p_{i-1}$ is the position of joint $i$
+
+---
+
+## Jacobian for the Upper Arm Center of Mass
+
+Let $J_{0}^{\text{upperarm}}$ denote the Jacobian mapping joint velocities to the **upper arm center-of-mass frame**:
+
+$$
+J_{0}^{\text{upperarm}} =
+\begin{bmatrix}
+J_{v}^{\text{upperarm}} \\
+J_{\omega}^{\text{upperarm}}
+\end{bmatrix}
+\in \mathbb{R}^{6 \times n}
+$$
+
+---
+
+## Jacobian for the Forearm Center of Mass
+
+Similarly, let $J_{0}^{\text{forearm}}$ denote the Jacobian mapping joint velocities to the **forearm center-of-mass frame**:
+
+$$
+J_{0}^{\text{forearm}} =
+\begin{bmatrix}
+J_{v}^{\text{forearm}} \\
+J_{\omega}^{\text{forearm}}
+\end{bmatrix}
+\in \mathbb{R}^{6 \times n}
+$$
+
+---
+
+## External Force Vectors Due to Gravity
+
+Under static conditions, only gravitational forces are considered. These forces act along the negative z-direction in the base frame.
+
+### Forearm + Hand Load
+
+The gravitational force acting at the **forearm center of mass** is defined as:
+
+$$
+F_{\text{tip}}^{\text{forearm}} =
+\begin{bmatrix}
+0 \\
+0 \\
+(m_{\text{forearm}} + m_{\text{hand}} + m_{\text{forearm_structure}})\g \\
+0 \\
+0 \\
+0
+\end{bmatrix}
+$$
+
+---
+
+### Upper Arm Load
+
+The gravitational force acting at the **upper arm center of mass** is defined as:
+
+$$
+F_{\text{tip}}^{\text{upperarm}} =
+\begin{bmatrix}
+0 \\
+0 \\
+(m_{\text{upperarm}} + m_{\text{upperarm_structure}})\g \\
+0 \\
+0 \\
+0
+\end{bmatrix}
+$$
+
+---
+
+## Joint Torque Computation Using Jacobian Transpose
+
+Using the principle of virtual work, the static joint torques are obtained via the Jacobian transpose:
+
+### Forearm Contribution
+
+$$
+\tau_{\text{forearm}} =
+\left(J_{0}^{\text{forearm}}\right)^T
+F_{\text{tip}}^{\text{forearm}}
+$$
+
+---
+
+### Upper Arm Contribution
+
+$$
+\tau_{\text{upperarm}} =
+\left(J_{0}^{\text{upperarm}}\right)^T
+F_{\text{tip}}^{\text{upperarm}}
+$$
+
+---
+
+## Total Static Joint Torque
+
+The total static torque acting at each joint is the sum of the contributions from the upper arm and forearm:
+
+$$
+\tau_{\text{total}} =
+\tau_{\text{upperarm}} +
+\tau_{\text{forearm}}
+$$
+
+---
+
+## Interpretation
+
+The resulting torque vector $\tau_{\text{total}}$ represents the **worst-case static joint effort** due to gravitational loading of the arm and exoskeleton structure. These torque values are used to:
+
+- Select **passive spring stiffness values**
+- Estimate **minimum motor torque requirements**
+- Validate joint safety margins under static postures
+
+This Jacobian-based formulation provides a rigorous and scalable framework for static analysis in the hybrid upper-limb exoskeleton design.
 
