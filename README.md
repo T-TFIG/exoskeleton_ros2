@@ -352,7 +352,7 @@ F_{\text{tip}}^{\text{forearm}} =
 \begin{bmatrix}
 0 \\
 0 \\
-(m_{\text{forearm}} + m_{\text{hand}} + m_{\text{forearm_structure}})\g \\
+(m_{\text{forearm}} + m_{\text{hand}} + m_{\text{forearm structure}})g \\
 0 \\
 0 \\
 0
@@ -370,7 +370,7 @@ F_{\text{tip}}^{\text{upperarm}} =
 \begin{bmatrix}
 0 \\
 0 \\
-(m_{\text{upperarm}} + m_{\text{upperarm_structure}})\g \\
+(m_{\text{upperarm}} + m_{\text{upperarm structure}})g \\
 0 \\
 0 \\
 0
@@ -402,10 +402,9 @@ F_{\text{tip}}^{\text{upperarm}}
 $$
 
 ---
-
 ## Total Static Joint Torque
 
-The total static torque acting at each joint is the sum of the contributions from the upper arm and forearm:
+The total static torque acting at each joint is obtained by summing the individual torque contributions from the upper arm and forearm segments:
 
 $$
 \tau_{\text{total}} =
@@ -413,15 +412,134 @@ $$
 \tau_{\text{forearm}}
 $$
 
+This formulation accounts for all gravitational loads acting on the arm segments and the exoskeleton structure, mapped into joint space using the Jacobian transpose method derived from the principle of virtual work.
+
 ---
 
 ## Interpretation
 
-The resulting torque vector $\tau_{\text{total}}$ represents the **worst-case static joint effort** due to gravitational loading of the arm and exoskeleton structure. These torque values are used to:
+The resulting torque vector $\tau_{\text{total}}$ represents the **worst-case static joint effort** required to maintain the arm in the analyzed posture under gravitational loading. These torque values serve as a critical design reference and are used to:
 
-- Select **passive spring stiffness values**
-- Estimate **minimum motor torque requirements**
-- Validate joint safety margins under static postures
+- Select appropriate **passive spring stiffness values** for gravity compensation  
+- Estimate **minimum motor torque requirements** for the active assistance subsystem  
+- Validate **joint safety margins** under static and quasi-static conditions  
 
-This Jacobian-based formulation provides a rigorous and scalable framework for static analysis in the hybrid upper-limb exoskeleton design.
+This Jacobian-based formulation provides a **rigorous, systematic, and physically consistent framework** for static joint torque evaluation in the hybrid upper-limb exoskeleton design.
+
+---
+
+## Computed Static Joint Torque Results
+
+By substituting the anthropometric parameters, segment masses, center-of-mass locations, and joint configuration into the derived static torque equations, the following **total static joint torques** were obtained:
+
+$$
+\begin{aligned}
+\tau_1 &= 0 \text{Nm} \\
+\tau_2 &= 19.75 \text{Nm} \\
+\tau_3 &= 28.78 \text{Nm} \\
+\tau_4 &= 5.97 \text{Nm}
+\end{aligned}
+$$
+
+These values represent the **true static torque requirements** predicted by the analytical model. The zero torque at Joint 1 indicates that no gravitational moment is generated about this joint axis under the assumed configuration, while Joints 2 and 3 experience the highest torque demands due to their primary role in supporting the combined mass of the upper arm, forearm, hand, and exoskeleton structure.
+
+The computed torque results form the basis for subsequent **passive support design**, **actuator sizing**, and **performance evaluation** of the hybrid upper-limb exoskeleton.
+
+## Passive Gravity Compensation Using Spring Mechanism
+
+After determining the static joint torques $\tau_1, \tau_2, \tau_3,$ and $\tau_4$, a **passive gravity compensation strategy** is implemented using mechanical springs. The objective of this subsystem is to partially or fully counteract gravitational joint torques through elastic elements, thereby reducing the continuous torque demand on the active actuators.
+
+<img width="560" height="229" alt="image" src="https://github.com/user-attachments/assets/238ba98e-b58a-471a-a561-6fbffa4fb566" />
+
+while extend elbow
+
+<img width="460" height="226" alt="image" src="https://github.com/user-attachments/assets/ec25345c-0411-42d0-8b23-1a02af0fcb8e" />
+
+while bend the elbow
+
+<img width="366" height="300" alt="image" src="https://github.com/user-attachments/assets/2cf85b00-37d7-40ea-a1ee-50e69fd271cb" />
+
+A **linkage-based spring mechanism** is designed, where the spring force generates a counteracting torque about the joint. The geometric relationship between the spring compression and joint rotation is derived using the free-body diagram of the linkage mechanism.
+
+---
+
+## Spring Compression Geometry
+
+From the linkage geometry, the spring compression length $L_5$ is expressed as:
+
+$$
+L_5 =
+\frac{L_3 \sin(\beta + \gamma + \theta_{\text{str}})}
+{\sin(\theta_s + \gamma + \theta_{\text{str}})}
+$$
+
+where $\theta_{\text{str}}$ denotes the joint rotation angle of the arm structure.
+
+The relationship between the spring angle $\theta_s$ and the arm joint angle is given by:
+
+$$
+\theta_s =
+\tan^{-1}
+\left(
+\frac{
+L_3 \cos(\alpha) - L_4 \sin(\theta_{\text{str}} + \gamma)
+}{
+L_4 \cos(\theta_{\text{str}} + \gamma) + L_3 \sin(\theta)
+}
+\right)
+$$
+
+These expressions define how the **spring compression varies as a function of joint rotation**, allowing the elastic torque contribution to be computed accurately.
+
+---
+
+## Spring Torque Balance Condition
+
+To achieve static gravity compensation, the spring-generated torque is designed to balance the gravitational torque at each joint:
+
+$$
+\tau_{\text{spring}} = \tau_{\text{mass}}
+$$
+
+The spring stiffness coefficient $k$ is therefore computed from the equilibrium condition:
+
+$$
+k =
+\frac{
+m g \left( L_8 \cos(\theta_{\text{str}}) \right)
+}{
+L_4 \sin(\rho)\, L_5
+}
+$$
+
+where:
+- $m$ is the effective supported mass
+- $g$ is the gravitational acceleration
+- $L_4$, $L_5$, and $L_8$ are linkage dimensions
+- $\rho$ is the spring attachment angle
+
+---
+
+## Computed Spring Stiffness Values
+
+Using the derived torque values and the geometric parameters of the linkage mechanism, the required spring stiffness coefficients for each joint are obtained as:
+
+$$
+\begin{aligned}
+K_1 &= 0 \\text{ N/m} \\
+K_2 &= 7314 \\text{ N/m} \\
+K_3 &= 0 \\text{ N/m} \\
+K_4 &= 2211 \\text{ N/m}
+\end{aligned}
+$$
+
+---
+
+## Discussion
+
+Joint 1 requires no passive compensation due to the absence of gravitational torque about its axis.  
+Joint 3 is intentionally **not compensated using a spring**, as this joint is fully supported by an active motor to allow precise torque control and dynamic assistance.  
+The highest spring stiffness is required at Joint 2, which bears the majority of the arm’s gravitational load, while Joint 4 requires moderate compensation due to its shorter moment arm.
+
+This passive gravity-compensation mechanism significantly reduces the static torque demand on the actuators and improves the **energy efficiency, comfort, and safety** of the hybrid upper-limb exoskeleton during sustained or static postures.
 
